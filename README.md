@@ -1,22 +1,20 @@
-# vivo 远控模式切换 0.1.1
+# vivo 远控模式切换 0.1.2
 
 适配 vivo 远控 PC `com.vivo.remotecontrol` 7.0.0.24 (70024)，需要兼容设备 Android 版本的 LSPosed（旧版 Xposed API 82）。
 
-在远控菜单补回原生 touch_mode 项，保留原生图标及双向切换逻辑。不修改系统 APK，不禁用蓝牙，无独立设置界面。
+恢复四宫格中的原生 touch_mode 项，不修改系统 APK，不禁用蓝牙，无独立设置界面。
 
 ## 安装
 
-1. 从 Releases 或 Actions 的 Artifacts 下载 APK。
-2. 安装并在 LSPosed 启用模块，仅勾选 vivo 远控 PC。
-若覆盖安装提示签名不一致（CI 调试签名可能不同），先卸载旧模块，再安装新版并重新启用作用域。
+从 Releases 下载签名 APK，安装后在 LSPosed 启用模块，仅勾选 vivo 远控 PC，再强制停止并重新打开远控应用。
 
-3. 强制停止远控应用，再打开并连接电脑。
-4. 在四宫格菜单中查找触摸／指针模式并测试切换。
+0.1.0/0.1.1 使用临时调试密钥，升级到固定签名版本时若签名不一致，需要最后一次卸载旧版并重新启用模块。此后同一签名的新版可直接覆盖安装。
 
-## 构建
+## 构建与签名
 
-JDK 17、Gradle 8.9、Android SDK 35。执行 `gradle :app:testDebugUnitTest :app:assembleDebug`。
+JDK 17、Gradle 8.9、Android SDK 35、Build Tools 34.0.0。
+CI 运行单元测试并构建 release，使用仓库 Actions secret `VRM_SIGNING_BUNDLE`（格式为 PKCS12 密码、冒号、PKCS12 文件的单行 Base64；别名 vivoremotemode）签名，验证签名后才发布。不得将密钥或密码提交到仓库。没有 secret 时只验证构建，不发布 APK。保持签名密钥不变，并安全备份。
 
 ## 原理与限制
 
-只在目标应用主进程和指定版本中 Hook Resources.getStringArray，对 function、function_phone、mac_function 三个数组补回 touch_mode。保留应用自身的自动输入设备检测逻辑。v0.1.0 已确认真机显示切换入口；v0.1.1 仅将该菜单项的两种图标尺寸调整为 18dp，视觉效果待验证。若异常，禁用模块并重启远控应用即可恢复。
+原有菜单注入保留。0.1.2 改为 Hook 原应用 FunctionItem.getStateListDrawable，仅对 touch_mode 包装原生 StateListDrawable，将图标固有尺寸和实际绘制尺寸统一至 18dp；状态和原生切换逻辑继续保留。0.1.0 已确认真机出现入口；新图标效果待真机验证。

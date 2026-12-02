@@ -4,9 +4,11 @@ import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.res.Resources;
-import android.view.ViewGroup;
-import android.widget.ImageView;
-import java.util.List;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.StateListDrawable;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -35,7 +37,7 @@ public final class ModeHook implements IXposedHookLoadPackage {
                                 return;
                             }
                             install();
-                            installIconSizing(lp.classLoader);
+                            installIconSizing(lp.classLoader, context.getResources());
                         } catch (Throwable t) { XposedBridge.log(TAG + t); }
                     }
                 });
@@ -69,45 +71,79 @@ public final class ModeHook implements IXposedHookLoadPackage {
         installed = true;
         XposedBridge.log(TAG + "Native touch_mode menu hook installed for 7.0.0.24");
     }
-    private static void installIconSizing(ClassLoader loader) {
+    private static void installIconSizing(ClassLoader loader, Resources resources) {
         try {
-            Class<?> adapter = XposedHelpers.findClass(
-                "com.vivo.remotecontrol.ui.remotecontrol.control.functionselect.FunctionSelectAdapter", loader);
-            Class<?> holder = XposedHelpers.findClass(
-                "androidx.recyclerview.widget.RecyclerView$ViewHolder", loader);
-            XposedHelpers.findAndHookMethod(adapter, "onBindViewHolder", holder, int.class,
+            Class<?> item = XposedHelpers.findClass(
+                "com.vivo.remotecontrol.entiy.FunctionItem", loader);
+            final int size = Math.round(18f * resources.getDisplayMetrics().density);
+            XposedHelpers.findAndHookMethod(item, "getStateListDrawable",
                 new XC_MethodHook() {
+                    private boolean logged;
                     @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (p.hasThrowable()) return;
+                        if (p.hasThrowable() || !(p.getResult() instanceof StateListDrawable)) return;
                         try {
-                            List<?> items = (List<?>) XposedHelpers.getObjectField(p.thisObject, "a");
-                            int position = (Integer) p.args[1];
-                            if (items == null || position < 0 || position >= items.size()) return;
-                            Object item = items.get(position);
-                            boolean mode = "touch_mode".equals(XposedHelpers.callMethod(item, "getCmd"));
-                            ImageView icon = (ImageView) XposedHelpers.getObjectField(p.args[0], "mNameIv");
-                            if (icon == null) return;
-                            ViewGroup.LayoutParams params = icon.getLayoutParams();
-                            if (params == null) return;
-                            // The original layout uses wrap_content. Restore it when a holder
-                            // is recycled for a different menu item.
-                            if (mode) {
-                                int size = Math.round(18f * icon.getResources().getDisplayMetrics().density);
-                                if (params.width != size || params.height != size) {
-                                    params.width = size;
-                                    params.height = size;
-                                    icon.setLayoutParams(params);
-                                }
-                                XposedHelpers.setAdditionalInstanceField(icon, "vrmIconSized", Boolean.TRUE);
-                            } else if (Boolean.TRUE.equals(XposedHelpers.removeAdditionalInstanceField(icon, "vrmIconSized"))) {
-                                params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
-                                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
-                                icon.setLayoutParams(params);
+                            if (!"touch_mode".equals(XposedHelpers.callMethod(p.thisObject, "getCmd"))) return;
+                            StateListDrawable original = (StateListDrawable) p.getResult();
+                            Drawable.ConstantState state = original.getConstantState();
+                            Drawable source = state == null ? original : state.newDrawable(resources).mutate();
+                            source.setState(original.getState());
+                            source.setLevel(original.getLevel());
+                            StateListDrawable result = new StateListDrawable();
+                            result.addState(new int[0], new SizedIcon(source, size));
+                            result.setState(original.getState());
+                            result.setLevel(original.getLevel());
+                            p.setResult(result);
+                            if (!logged) {
+                                logged = true;
+                                XposedBridge.log(TAG + "Mode drawable: " + original.getIntrinsicWidth()
+                                    + "x" + original.getIntrinsicHeight() + " -> " + size + "x" + size);
                             }
                         } catch (Throwable t) { XposedBridge.log(TAG + t); }
                     }
                 });
-            XposedBridge.log(TAG + "Mode menu icon sizing installed");
+            XposedBridge.log(TAG + "Native mode drawable sizing installed");
         } catch (Throwable t) { XposedBridge.log(TAG + t); }
+    }
+
+    // Preserve the original stateful drawable and tint, but shrink its intrinsic
+    // size and actual rendered pixels even when the ImageView uses CENTER.
+    private static final class SizedIcon extends InsetDrawable {
+        private final int size;
+
+        SizedIcon(Drawable drawable, int size) {
+            super(drawable, 0);
+            this.size = size;
+        }
+
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+        @Override public int getMinimumWidth() { return size; }
+        @Override public int getMinimumHeight() { return size; }
+
+        @Override protected void onBoundsChange(Rect bounds) {
+            Drawable child = getDrawable();
+            if (child == null) return;
+            child.setBounds(0, 0, Math.max(1, child.getIntrinsicWidth()),
+                Math.max(1, child.getIntrinsicHeight()));
+        }
+
+        @Override public void draw(Canvas canvas) {
+            Drawable child = getDrawable();
+            Rect bounds = getBounds();
+            if (child == null || bounds.isEmpty()) return;
+            int w = Math.max(1, child.getIntrinsicWidth());
+            int h = Math.max(1, child.getIntrinsicHeight());
+            child.setBounds(0, 0, w, h);
+            float scale = Math.min((float) bounds.width() / w, (float) bounds.height() / h);
+            int saved = canvas.save();
+            try {
+                canvas.translate(bounds.left + (bounds.width() - w * scale) / 2f,
+                    bounds.top + (bounds.height() - h * scale) / 2f);
+                canvas.scale(scale, scale);
+                child.draw(canvas);
+            } finally {
+                canvas.restoreToCount(saved);
+            }
+        }
     }
 }
