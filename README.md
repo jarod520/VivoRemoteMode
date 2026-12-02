@@ -1,4 +1,4 @@
-# vivo 远控模式切换 0.1.2
+# vivo 远控模式切换 0.1.3
 
 适配 vivo 远控 PC `com.vivo.remotecontrol` 7.0.0.24 (70024)，需要兼容设备 Android 版本的 LSPosed（旧版 Xposed API 82）。
 
@@ -17,4 +17,6 @@ CI 运行单元测试并构建 release，使用仓库 Actions secret `VRM_SIGNIN
 
 ## 原理与限制
 
-原有菜单注入保留。0.1.2 改为 Hook 原应用 FunctionItem.getStateListDrawable，仅对 touch_mode 包装原生 StateListDrawable，将图标固有尺寸和实际绘制尺寸统一至 18dp；状态和原生切换逻辑继续保留。0.1.0 已确认真机出现入口；新图标效果待真机验证。
+原有菜单注入保留。0.1.3 在原应用加载四张模式位图时直接缩放为 18dp，保留原生普通态／按下态、菜单与切换逻辑；移除上一版无效的 Drawable 包装。0.1.0 已确认真机出现入口；新图标效果待真机验证。
+
+调试日志：`su -c 'logcat -d -s VivoRemoteMode:I'` 可检查四张资源实际缩放前后的像素尺寸。

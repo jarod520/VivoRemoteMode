@@ -4,11 +4,9 @@ import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.res.Resources;
-import android.graphics.Canvas;
-import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.InsetDrawable;
-import android.graphics.drawable.StateListDrawable;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
+import android.util.Log;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -37,7 +35,7 @@ public final class ModeHook implements IXposedHookLoadPackage {
                                 return;
                             }
                             install();
-                            installIconSizing(lp.classLoader, context.getResources());
+                            installIconSizing();
                         } catch (Throwable t) { XposedBridge.log(TAG + t); }
                     }
                 });
@@ -71,79 +69,55 @@ public final class ModeHook implements IXposedHookLoadPackage {
         installed = true;
         XposedBridge.log(TAG + "Native touch_mode menu hook installed for 7.0.0.24");
     }
-    private static void installIconSizing(ClassLoader loader, Resources resources) {
+    private static void installIconSizing() {
         try {
-            Class<?> item = XposedHelpers.findClass(
-                "com.vivo.remotecontrol.entiy.FunctionItem", loader);
-            final int size = Math.round(18f * resources.getDisplayMetrics().density);
-            XposedHelpers.findAndHookMethod(item, "getStateListDrawable",
-                new XC_MethodHook() {
-                    private boolean logged;
-                    @Override protected void afterHookedMethod(MethodHookParam p) {
-                        if (p.hasThrowable() || !(p.getResult() instanceof StateListDrawable)) return;
-                        try {
-                            if (!"touch_mode".equals(XposedHelpers.callMethod(p.thisObject, "getCmd"))) return;
-                            StateListDrawable original = (StateListDrawable) p.getResult();
-                            Drawable.ConstantState state = original.getConstantState();
-                            Drawable source = state == null ? original : state.newDrawable(resources).mutate();
-                            source.setState(original.getState());
-                            source.setLevel(original.getLevel());
-                            StateListDrawable result = new StateListDrawable();
-                            result.addState(new int[0], new SizedIcon(source, size));
-                            result.setState(original.getState());
-                            result.setLevel(original.getLevel());
-                            p.setResult(result);
-                            if (!logged) {
-                                logged = true;
-                                XposedBridge.log(TAG + "Mode drawable: " + original.getIntrinsicWidth()
-                                    + "x" + original.getIntrinsicHeight() + " -> " + size + "x" + size);
-                            }
-                        } catch (Throwable t) { XposedBridge.log(TAG + t); }
+            // W0(Context,int,int) builds the native StateListDrawable from
+            // Context.getDrawable(id). Resize the four bitmap resources before
+            // they enter that state list, so cloning cannot discard the size.
+            XC_MethodHook resize = new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    if (p.hasThrowable() || !(p.getResult() instanceof BitmapDrawable)) return;
+                    int id = (Integer) p.args[0];
+                    String expected;
+                    switch (id) {
+                        case 0x7f0d0037: expected = "ic_mouse_mode"; break;
+                        case 0x7f0d0038: expected = "ic_mouse_mode_pressed"; break;
+                        case 0x7f0d006a: expected = "ic_touch_mode"; break;
+                        case 0x7f0d006b: expected = "ic_touch_mode_pressed"; break;
+                        default: return;
                     }
-                });
-            XposedBridge.log(TAG + "Native mode drawable sizing installed");
+                    try {
+                        Resources res = (Resources) p.thisObject;
+                        if (!TARGET.equals(res.getResourcePackageName(id)) ||
+                            !expected.equals(res.getResourceEntryName(id))) return;
+                        BitmapDrawable original = (BitmapDrawable) p.getResult();
+                        int size = Math.max(1, Math.round(18f * res.getDisplayMetrics().density));
+                        if (original.getIntrinsicWidth() == size && original.getIntrinsicHeight() == size) return;
+                        Bitmap source = original.getBitmap();
+                        if (source == null || source.isRecycled()) return;
+                        Bitmap scaled = Bitmap.createScaledBitmap(source, size, size, true);
+                        if (scaled == source) {
+                            scaled = source.copy(Bitmap.Config.ARGB_8888, false);
+                            if (scaled == null) return;
+                        }
+                        scaled.setDensity(res.getDisplayMetrics().densityDpi);
+                        BitmapDrawable result = new BitmapDrawable(res, scaled);
+                        result.setFilterBitmap(true);
+                        result.setAlpha(original.getAlpha());
+                        p.setResult(result);
+                        String message = expected + ": " + original.getIntrinsicWidth() + "x"
+                            + original.getIntrinsicHeight() + " -> " + result.getIntrinsicWidth()
+                            + "x" + result.getIntrinsicHeight() + " px (18dp)";
+                        Log.i("VivoRemoteMode", message);
+                        XposedBridge.log(TAG + message);
+                    } catch (Throwable t) { XposedBridge.log(TAG + t); }
+                }
+            };
+            XposedHelpers.findAndHookMethod(Resources.class, "getDrawable",
+                int.class, Resources.Theme.class, resize);
+            XposedHelpers.findAndHookMethod(Resources.class, "getDrawableForDensity",
+                int.class, int.class, Resources.Theme.class, resize);
+            XposedBridge.log(TAG + "v0.1.3 resource bitmap sizing installed");
         } catch (Throwable t) { XposedBridge.log(TAG + t); }
-    }
-
-    // Preserve the original stateful drawable and tint, but shrink its intrinsic
-    // size and actual rendered pixels even when the ImageView uses CENTER.
-    private static final class SizedIcon extends InsetDrawable {
-        private final int size;
-
-        SizedIcon(Drawable drawable, int size) {
-            super(drawable, 0);
-            this.size = size;
-        }
-
-        @Override public int getIntrinsicWidth() { return size; }
-        @Override public int getIntrinsicHeight() { return size; }
-        @Override public int getMinimumWidth() { return size; }
-        @Override public int getMinimumHeight() { return size; }
-
-        @Override protected void onBoundsChange(Rect bounds) {
-            Drawable child = getDrawable();
-            if (child == null) return;
-            child.setBounds(0, 0, Math.max(1, child.getIntrinsicWidth()),
-                Math.max(1, child.getIntrinsicHeight()));
-        }
-
-        @Override public void draw(Canvas canvas) {
-            Drawable child = getDrawable();
-            Rect bounds = getBounds();
-            if (child == null || bounds.isEmpty()) return;
-            int w = Math.max(1, child.getIntrinsicWidth());
-            int h = Math.max(1, child.getIntrinsicHeight());
-            child.setBounds(0, 0, w, h);
-            float scale = Math.min((float) bounds.width() / w, (float) bounds.height() / h);
-            int saved = canvas.save();
-            try {
-                canvas.translate(bounds.left + (bounds.width() - w * scale) / 2f,
-                    bounds.top + (bounds.height() - h * scale) / 2f);
-                canvas.scale(scale, scale);
-                child.draw(canvas);
-            } finally {
-                canvas.restoreToCount(saved);
-            }
-        }
     }
 }
