@@ -1,0 +1,4 @@
+<resources>
+    <string name="module_description">恢复 vivo 远控 PC 7.0.0.24 的原生触摸／指针模式切换入口</string>
+    <string-array name="module_scope"><item>com.vivo.remotecontrol</item></string-array>
+</resources>
