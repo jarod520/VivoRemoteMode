@@ -46,20 +46,20 @@ jobs:
           unset VRM_SIGNING_BUNDLE
           tools="$ANDROID_HOME/build-tools/34.0.0"
           "$tools/zipalign" -c -v 4 app/build/outputs/apk/release/app-release-unsigned.apk
-          "$tools/apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias vivoremotemode --ks-pass env:VRM_SIGNING_PASSWORD --key-pass env:VRM_SIGNING_PASSWORD --out VivoRemoteMode-0.1.3.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$tools/apksigner" verify --verbose --print-certs VivoRemoteMode-0.1.3.apk
+          "$tools/apksigner" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias vivoremotemode --ks-pass env:VRM_SIGNING_PASSWORD --key-pass env:VRM_SIGNING_PASSWORD --out VivoRemoteMode-0.1.4.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs VivoRemoteMode-0.1.4.apk
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         if: steps.sign.outputs.signed == 'true'
         with:
-          name: VivoRemoteMode-0.1.3
-          path: VivoRemoteMode-0.1.3.apk
+          name: VivoRemoteMode-0.1.4
+          path: VivoRemoteMode-0.1.4.apk
           if-no-files-found: error
       - name: Publish signed test release
         if: steps.sign.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.3 >/dev/null 2>&1; then
-            gh release create v0.1.3 VivoRemoteMode-0.1.3.apk --target "$GITHUB_SHA" --title "VivoRemoteMode v0.1.3" --notes "Resize four native mode bitmaps to 18dp during resource loading. Same private signing key as v0.1.2. Device visual verification pending." --prerelease
+          if ! gh release view v0.1.4 >/dev/null 2>&1; then
+            gh release create v0.1.4 VivoRemoteMode-0.1.4.apk --target "$GITHUB_SHA" --title "VivoRemoteMode v0.1.4" --notes "Align mode icons and labels: center 18dp artwork in a transparent 24dp frame. Same fixed signing key. Device alignment verification pending." --prerelease
           fi

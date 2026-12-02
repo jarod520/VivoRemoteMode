@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.util.Log;
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -91,23 +94,32 @@ public final class ModeHook implements IXposedHookLoadPackage {
                         if (!TARGET.equals(res.getResourcePackageName(id)) ||
                             !expected.equals(res.getResourceEntryName(id))) return;
                         BitmapDrawable original = (BitmapDrawable) p.getResult();
-                        int size = Math.max(1, Math.round(18f * res.getDisplayMetrics().density));
-                        if (original.getIntrinsicWidth() == size && original.getIntrinsicHeight() == size) return;
+                        float density = res.getDisplayMetrics().density;
+                        int size = Math.max(1, Math.round(18f * density));
+                        int frame = Math.max(size, Math.round(24f * density));
+                        // The surrounding native menu glyphs occupy 24dp even
+                        // though their visible marks are approximately 18dp.
+                        // Preserve that space and center the resized artwork.
+                        // Also avoid shrinking our own result on nested resource hooks.
+                        if (Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(original, "vrmAlignedIcon"))) return;
                         Bitmap source = original.getBitmap();
                         if (source == null || source.isRecycled()) return;
                         Bitmap scaled = Bitmap.createScaledBitmap(source, size, size, true);
-                        if (scaled == source) {
-                            scaled = source.copy(Bitmap.Config.ARGB_8888, false);
-                            if (scaled == null) return;
-                        }
-                        scaled.setDensity(res.getDisplayMetrics().densityDpi);
-                        BitmapDrawable result = new BitmapDrawable(res, scaled);
+                        Bitmap padded = Bitmap.createBitmap(frame, frame, Bitmap.Config.ARGB_8888);
+                        padded.setDensity(res.getDisplayMetrics().densityDpi);
+                        int inset = (frame - size) / 2;
+                        Canvas canvas = new Canvas(padded);
+                        canvas.drawBitmap(scaled, null,
+                            new Rect(inset, inset, inset + size, inset + size),
+                            new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
+                        BitmapDrawable result = new BitmapDrawable(res, padded);
+                        XposedHelpers.setAdditionalInstanceField(result, "vrmAlignedIcon", Boolean.TRUE);
                         result.setFilterBitmap(true);
                         result.setAlpha(original.getAlpha());
                         p.setResult(result);
                         String message = expected + ": " + original.getIntrinsicWidth() + "x"
                             + original.getIntrinsicHeight() + " -> " + result.getIntrinsicWidth()
-                            + "x" + result.getIntrinsicHeight() + " px (18dp)";
+                            + "x" + result.getIntrinsicHeight() + " px (18dp icon centered in 24dp frame)";
                         Log.i("VivoRemoteMode", message);
                         XposedBridge.log(TAG + message);
                     } catch (Throwable t) { XposedBridge.log(TAG + t); }
@@ -117,7 +129,7 @@ public final class ModeHook implements IXposedHookLoadPackage {
                 int.class, Resources.Theme.class, resize);
             XposedHelpers.findAndHookMethod(Resources.class, "getDrawableForDensity",
                 int.class, int.class, Resources.Theme.class, resize);
-            XposedBridge.log(TAG + "v0.1.3 resource bitmap sizing installed");
+            XposedBridge.log(TAG + "v0.1.4 resource bitmap alignment installed");
         } catch (Throwable t) { XposedBridge.log(TAG + t); }
     }
 }
