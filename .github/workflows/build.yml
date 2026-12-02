@@ -27,16 +27,16 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-35/android.jar"
           test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
       - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk VivoRemoteMode-0.1.0.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk VivoRemoteMode-0.1.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VivoRemoteMode-0.1.0
-          path: VivoRemoteMode-0.1.0.apk
+          name: VivoRemoteMode-0.1.1
+          path: VivoRemoteMode-0.1.1.apk
           if-no-files-found: error
-      - name: Publish first test release
+      - name: Publish test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release create v0.1.0 VivoRemoteMode-0.1.0.apk --target "$GITHUB_SHA" --title "VivoRemoteMode v0.1.0" --notes "Initial test build for vivo RemoteControl 7.0.0.24. Device testing pending." --prerelease
+          if ! gh release view v0.1.1 >/dev/null 2>&1; then
+            gh release create v0.1.1 VivoRemoteMode-0.1.1.apk --target "$GITHUB_SHA" --title "VivoRemoteMode v0.1.1" --notes "Normalize touch and pointer menu icons to 18dp; preserve native mode switching. Visual verification pending." --prerelease
           fi

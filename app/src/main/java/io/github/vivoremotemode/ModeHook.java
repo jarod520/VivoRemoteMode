@@ -4,6 +4,9 @@ import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.res.Resources;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import java.util.List;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -32,6 +35,7 @@ public final class ModeHook implements IXposedHookLoadPackage {
                                 return;
                             }
                             install();
+                            installIconSizing(lp.classLoader);
                         } catch (Throwable t) { XposedBridge.log(TAG + t); }
                     }
                 });
@@ -64,5 +68,46 @@ public final class ModeHook implements IXposedHookLoadPackage {
             });
         installed = true;
         XposedBridge.log(TAG + "Native touch_mode menu hook installed for 7.0.0.24");
+    }
+    private static void installIconSizing(ClassLoader loader) {
+        try {
+            Class<?> adapter = XposedHelpers.findClass(
+                "com.vivo.remotecontrol.ui.remotecontrol.control.functionselect.FunctionSelectAdapter", loader);
+            Class<?> holder = XposedHelpers.findClass(
+                "androidx.recyclerview.widget.RecyclerView$ViewHolder", loader);
+            XposedHelpers.findAndHookMethod(adapter, "onBindViewHolder", holder, int.class,
+                new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (p.hasThrowable()) return;
+                        try {
+                            List<?> items = (List<?>) XposedHelpers.getObjectField(p.thisObject, "a");
+                            int position = (Integer) p.args[1];
+                            if (items == null || position < 0 || position >= items.size()) return;
+                            Object item = items.get(position);
+                            boolean mode = "touch_mode".equals(XposedHelpers.callMethod(item, "getCmd"));
+                            ImageView icon = (ImageView) XposedHelpers.getObjectField(p.args[0], "mNameIv");
+                            if (icon == null) return;
+                            ViewGroup.LayoutParams params = icon.getLayoutParams();
+                            if (params == null) return;
+                            // The original layout uses wrap_content. Restore it when a holder
+                            // is recycled for a different menu item.
+                            if (mode) {
+                                int size = Math.round(18f * icon.getResources().getDisplayMetrics().density);
+                                if (params.width != size || params.height != size) {
+                                    params.width = size;
+                                    params.height = size;
+                                    icon.setLayoutParams(params);
+                                }
+                                XposedHelpers.setAdditionalInstanceField(icon, "vrmIconSized", Boolean.TRUE);
+                            } else if (Boolean.TRUE.equals(XposedHelpers.removeAdditionalInstanceField(icon, "vrmIconSized"))) {
+                                params.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                                params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                                icon.setLayoutParams(params);
+                            }
+                        } catch (Throwable t) { XposedBridge.log(TAG + t); }
+                    }
+                });
+            XposedBridge.log(TAG + "Mode menu icon sizing installed");
+        } catch (Throwable t) { XposedBridge.log(TAG + t); }
     }
 }
